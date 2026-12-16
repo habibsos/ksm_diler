@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hisob-kitob</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--fg:var(--tg-theme-text-color,#14201d);--soft:var(--tg-theme-secondary-bg-color,#eef2f1);--mute:var(--tg-theme-hint-color,#66756f);--act:var(--tg-theme-button-color,#0f6b57);--on:var(--tg-theme-button-text-color,#fff)}
+*{box-sizing:border-box}
+body{margin:0;padding:12px 12px 80px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
+h3{margin:18px 0 6px;font-size:16px}
+input,select,button{width:100%;font:inherit;padding:11px;margin:4px 0;border:0;border-radius:8px;background:var(--soft);color:var(--fg)}
+button.main,button.on{background:var(--act);color:var(--on)}
+button:disabled{opacity:.5}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:4px;padding:8px;background:var(--bg)}
+.pair{display:flex;gap:6px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--soft)}
+.row span:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+small{color:var(--mute);display:block}
+.red{color:#d64545}.green{color:#23976f}
+a{color:var(--act)}
+</style>
+</head>
+<body>
+<main id="view">Yuklanmoqda…</main>
+<nav id="nav"></nav>
+<script>
+// Apps Script manzili (.../exec) ni shu yerga qo'ying
+const API = "BU_YERGA_EXEC_MANZILI";
+const tg = window.Telegram.WebApp;
+tg.ready(); tg.expand();
+const $ = id => document.getElementById(id);
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = n => (Math.round(n * 100) / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+const cur = c => c === "доллар" ? "$" : "so'm";
+let list = [], tab = "bal";
+
+async function call(action, data) {
+  const res = await fetch(API + "?api=1", { method: "POST",
+    body: JSON.stringify({ action, initData: tg.initData, ...data }) });
+  const out = await res.json();
+  if (out.error) throw new Error(out.error);
+  return out;
+}
+
+const debt = (v, c) => {
+  const n = Math.round(v * 100) / 100;
+  return `<span class="${n > 0 ? "red" : n < 0 ? "green" : ""}">${n < 0 ? "Ortiqcha " : ""}${fmt(Math.abs(n))} ${c}</span>`;
+};
+const balRow = (name, s) => `<div class="row"><span>${name}</span><span>${debt(s.sum, "so'm")}<br>${debt(s.usd, "$")}</span></div>`;
+const options = () => list.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+
+function readFile(file) {
+  if (!file) return Promise.resolve({});
+  if (file.size > 10e6) return Promise.reject(new Error("Fayl juda katta (10 MB gacha)"));
+  const read = () => new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file);
+  });
+  if (file.type === "application/pdf") return read().then(u => ({ photo: u.split(",")[1], mime: file.type }));
+  // Rasm yuborishdan oldin kichraytiriladi
+  return read().then(u => new Promise((ok, no) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = img.width * k; c.height = img.height * k;
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      ok({ photo: c.toDataURL("image/jpeg", .8).split(",")[1], mime: "image/jpeg" });
+    };
+    img.onerror = () => no(new Error("Rasm ochilmadi"));
+    img.src = u;
+  }));
+}
+
+async function run(button, job, done) {
+  button.disabled = true;
+  try { await job(); tg.showAlert(done); await load(); }
+  catch (e) { tg.showAlert("Xatolik: " + e.message); button.disabled = false; }
+}
+
+const views = {
+  bal() {
+    const total = list.reduce((a, s) => ({ sum: a.sum + s.sum, usd: a.usd + s.usd }), { sum: 0, usd: 0 });
+    $("view").innerHTML = balRow("<b>Umumiy qarz</b>", total) + list.map(s => balRow(esc(s.name), s)).join("");
+  },
+  add() {
+    let reqId = "r" + Date.now() + Math.random();
+    $("view").innerHTML = `<select id="type"><option value="del">📦 Yetkazib berish</option><option value="pay">💳 To'lov</option></select>
+      <select id="sup">${options()}</select>
+      <div class="pair"><input id="sum" inputmode="decimal" placeholder="Summa">
+      <select id="cur"><option value="сум">so'm</option><option value="доллар">$</option></select></div>
+      <input id="note" placeholder="Izoh (ixtiyoriy)">
+      <label id="box">Nakladnoy<input id="file" type="file" accept="image/*,application/pdf"></label>
+      <button class="main" id="save">Saqlash</button>`;
+    $("type").onchange = () => $("box").hidden = $("type").value !== "del";
+    $("save").onclick = () => run($("save"), async () => {
+      const photo = $("type").value === "del" ? await readFile($("file").files[0]) : {};
+      await call("add", { reqId, type: $("type").value, id: $("sup").value, sum: $("sum").value,
+        currency: $("cur").value, note: $("note").value, ...photo });
+    }, "Saqlandi");
+  },
+  rep() {
+    $("view").innerHTML = `<div class="pair"><select id="per"><option value="w">Shu hafta</option><option value="m" selected>Shu oy</option><option value="y">Shu yil</option><option value="all">Hammasi</option></select></div>
+      <select id="who"><option value="all">👥 Hammasi (alohida)</option>${options()}</select><div id="out"></div>`;
+    let seq = 0;
+    const show = async () => {
+      const mine = ++seq, per = $("per").value, who = $("who").value;
+      $("out").textContent = "Yuklanmoqda…";
+      // Sana Toshkent vaqti bo'yicha
+      const d = new Date(Date.now() + 5 * 36e5);
+      if (per === "w") d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+      let from = d.toISOString().slice(0, 10);
+      if (per === "m") from = from.slice(0, 8) + "01";
+      if (per === "y") from = from.slice(0, 4) + "-01-01";
+      if (per === "all") from = "0000";
+      try {
+        const data = await call("records", { from });
+        if (mine !== seq) return;
+        const recs = [];
+        $("out").innerHTML = list.filter(s => who === "all" || s.id === who).map(s => {
+          const block = (title, rows) => {
+            const total = c => rows.filter(r => r.currency === c).reduce((a, r) => a + r.sum, 0);
+            const lines = who === "all" ? "" : rows.map(r => {
+              const attach = rows === d1 ? `<label>📎 Nakladnoy qo'shish<input type="file" data-i="${recs.push(r) - 1}" accept="image/*,application/pdf"></label>` : "";
+              const link = r.link.startsWith("https://") ? `<a href="${esc(r.link)}" target="_blank">Nakladnoyni ochish</a>` : "";
+              return `<div class="row"><span>${r.date}<small>${esc(r.note)}</small>${link}${attach}</span><span>${fmt(r.sum)} ${cur(r.currency)}</span></div>`;
+            }).join("");
+            return `<div class="row"><span>${title}</span><span>${fmt(total("сум"))} so'm<br>${fmt(total("доллар"))} $</span></div>${lines}`;
+          };
+          const d1 = data.del.filter(r => r.name === s.name), p = data.pay.filter(r => r.name === s.name);
+          if (who === "all" && !d1.length && !p.length) return "";
+          return `<h3>${esc(s.name)}</h3>${block("Yetkazildi", d1)}${block("To'landi", p)}${balRow("Hozirgi balans", s)}`;
+        }).join("") || "Bu davrda ma'lumot yo'q.";
+        $("out").querySelectorAll("input[type=file]").forEach(input => input.onchange = () =>
+          run(input, async () => call("attach", { rec: recs[input.dataset.i], ...await readFile(input.files[0]) }), "Nakladnoy qo'shildi"));
+      } catch (e) { $("out").textContent = "Xatolik: " + e.message; }
+    };
+    $("per").onchange = $("who").onchange = show;
+    show();
+  },
+  new() {
+    $("view").innerHTML = `<input id="name" maxlength="60" placeholder="Yetkazib beruvchi nomi"><button class="main" id="save">Qo'shish</button>`;
+    $("save").onclick = () => run($("save"), () => call("newSupplier", { name: $("name").value }), "Qo'shildi");
+  }
+};
+
+function draw() {
+  $("nav").innerHTML = [["bal", "Balans"], ["add", "Kiritish"], ["rep", "Hisobot"], ["new", "Yangi"]]
+    .map(([k, t]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${t}</button>`).join("");
+  $("nav").querySelectorAll("button").forEach(b => b.onclick = () => { tab = b.dataset.t; draw(); });
+  views[tab]();
+}
+
+async function load() {
+  list = (await call("suppliers")).list;
+  draw();
+}
+load().catch(e => $("view").textContent = "Xatolik: " + e.message);
+</script>
+</body>
+</html>
