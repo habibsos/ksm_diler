@@ -89,7 +89,7 @@ const views = {
   },
   add() {
     let reqId = "r" + Date.now() + Math.random();
-    $("view").innerHTML = `<select id="type"><option value="del">📦 Yetkazib berish</option><option value="pay">💳 To'lov</option></select>
+    $("view").innerHTML = `<select id="type"><option value="del">📦 Yetkazib berish</option><option value="pay">💳 To'lov</option><option value="ret">↩️ Tovar qaytarish</option></select>
       <select id="sup">${options()}</select>
       <div class="pair"><input id="sum" inputmode="decimal" placeholder="Summa">
       <select id="cur"><option value="сум">so'm</option><option value="доллар">$</option></select></div>
@@ -131,9 +131,9 @@ const views = {
             }).join("");
             return `<div class="row"><span>${title}</span><span>${fmt(total("сум"))} so'm<br>${fmt(total("доллар"))} $</span></div>${lines}`;
           };
-          const d1 = data.del.filter(r => r.name === s.name), p = data.pay.filter(r => r.name === s.name);
-          if (who === "all" && !d1.length && !p.length) return "";
-          return `<h3>${esc(s.name)}</h3>${block("Yetkazildi", d1)}${block("To'landi", p)}${balRow("Hozirgi balans", s)}`;
+          const d1 = data.del.filter(r => r.name === s.name), p = data.pay.filter(r => r.name === s.name), v = data.ret.filter(r => r.name === s.name);
+          if (who === "all" && !d1.length && !p.length && !v.length) return "";
+          return `<h3>${esc(s.name)}</h3>${block("Yetkazildi", d1)}${block("To'landi", p)}${block("Qaytarildi", v)}${balRow("Hozirgi balans", s)}`;
         }).join("") || "Bu davrda ma'lumot yo'q.";
         $("out").querySelectorAll("input[type=file]").forEach(input => input.onchange = () =>
           run(input, async () => call("attach", { rec: recs[input.dataset.i], ...await readFile(input.files[0]) }), "Nakladnoy qo'shildi"));
@@ -157,20 +157,20 @@ async function detail(id) {
   try {
     const data = await call("records", { from: "0000" });
     if (!out.isConnected) return;
-    const rows = data.del.map(r => ({ ...r, sign: 1 })).concat(data.pay.map(r => ({ ...r, sign: -1 })))
+    const rows = data.del.map(r => ({ ...r, sign: 1 })).concat(data.pay.map(r => ({ ...r, sign: -1 })), data.ret.map(r => ({ ...r, sign: -1, ret: true })))
       .filter(r => r.name === s.name).sort((a, b) => a.time - b.time);
-    const total = (sign, c) => rows.filter(r => r.sign === sign && r.currency === c).reduce((a, r) => a + r.sum, 0);
+    const total = (sign, c, ret = false) => rows.filter(r => r.sign === sign && !!r.ret === ret && r.currency === c).reduce((a, r) => a + r.sum, 0);
     // Boshlang'ich qarz = joriy balans - (yetkazildi - to'landi)
-    const run = { "сум": s.sum - total(1, "сум") + total(-1, "сум"), "доллар": s.usd - total(1, "доллар") + total(-1, "доллар") };
+    const run = { "сум": s.sum - total(1, "сум") + total(-1, "сум") + total(-1, "сум", true), "доллар": s.usd - total(1, "доллар") + total(-1, "доллар") + total(-1, "доллар", true) };
     const start = { sum: run["сум"], usd: run["доллар"] };
     const lines = rows.map(r => {
       run[r.currency] += r.sign * r.sum;
       const link = r.link.startsWith("https://") ? `<a href="${esc(r.link)}" target="_blank">Nakladnoyni ochish</a>` : "";
-      return `<div class="row"><span>${r.sign > 0 ? "📦 Yetkazildi" : "💳 To'landi"}<small>${r.date} ${esc(r.note)}</small>${link}</span>
+      return `<div class="row"><span>${r.ret ? "↩️ Qaytarildi" : r.sign > 0 ? "📦 Yetkazildi" : "💳 To'landi"}<small>${r.date} ${esc(r.note)}</small>${link}</span>
         <span>${r.sign > 0 ? "+" : "−"}${fmt(r.sum)} ${cur(r.currency)}<small>Qoldiq: ${debt(run[r.currency], cur(r.currency))}</small></span></div>`;
     });
-    const sums = (title, sign) => `<div class="row"><span>${title}</span><span>${fmt(total(sign, "сум"))} so'm<br>${fmt(total(sign, "доллар"))} $</span></div>`;
-    out.innerHTML = balRow("<b>Hozirgi balans</b>", s) + sums("Jami yetkazildi", 1) + sums("Jami to'landi", -1) +
+    const sums = (title, sign, ret) => `<div class="row"><span>${title}</span><span>${fmt(total(sign, "сум", ret))} so'm<br>${fmt(total(sign, "доллар", ret))} $</span></div>`;
+    out.innerHTML = balRow("<b>Hozirgi balans</b>", s) + sums("Jami yetkazildi", 1) + sums("Jami to'landi", -1) + sums("Jami qaytarildi", -1, true) +
       balRow("Boshlang'ich qarz", start) + "<h3>Harakatlar (yangisi tepada)</h3>" + (lines.reverse().join("") || "Yozuvlar yo'q.");
   } catch (e) { out.textContent = "Xatolik: " + e.message; }
 }
