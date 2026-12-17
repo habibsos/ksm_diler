@@ -15,10 +15,7 @@ button.main,button.on{background:var(--act);color:var(--on)}
 button:disabled{opacity:.5}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:4px;padding:8px;background:var(--bg)}
 .pair{display:flex;gap:6px}
-.bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:#d64545;margin-top:6px}
-.bar i{background:#23976f}
-.row .chart{flex-basis:100%;text-align:left}
-.row{flex-wrap:wrap;display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--soft)}
+.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--soft)}
 .row span:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 [data-id]{cursor:pointer}
 small{color:var(--mute);display:block}
@@ -41,11 +38,16 @@ const cur = c => c === "доллар" ? "$" : "so'm";
 let list = [], tab = "bal";
 
 async function call(action, data) {
-  const res = await fetch(API + "?api=1", { method: "POST",
-    body: JSON.stringify({ action, initData: tg.initData, ...data }) });
-  const out = await res.json();
-  if (out.error) throw new Error(out.error);
-  return out;
+  // Faqat o'qish so'rovlari blokirovkada qayta yuboriladi
+  const read = action === "suppliers" || action === "records";
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(API + "?api=1", { method: "POST",
+      body: JSON.stringify({ action, initData: tg.initData, ...data }) });
+    const out = await res.json();
+    if (!out.error) return out;
+    if (!read || attempt >= 3 || !/блокиров|lock/i.test(out.error)) throw new Error(out.error);
+    await new Promise(ok => setTimeout(ok, attempt * 2000));
+  }
 }
 
 const debt = (v, c) => {
@@ -53,29 +55,6 @@ const debt = (v, c) => {
   return `<span class="${n > 0 ? "red" : n < 0 ? "green" : ""}">${n < 0 ? "Ortiqcha " : ""}${fmt(Math.abs(n))} ${c}</span>`;
 };
 const balRow = (name, s, id) => `<div class="row"${id ? ` data-id="${id}" role="button" tabindex="0"` : ""}><span>${name}</span><span>${debt(s.sum, "so'm")}<br>${debt(s.usd, "$")}</span></div>`;
-// Yashil = to'langan, qizil = qolgan qarz. Jami xarid = to'langan + qarz
-function bar(paid, debtLeft, unit) {
-  const total = paid + Math.max(0, debtLeft);
-  if (total < 0.01) return "";
-  const p = debtLeft < 0.01 ? 100 : Math.min(99, Math.round(paid / total * 100));
-  return `<small>${unit}: <b class="green">to'landi ${p}%</b>, <b class="red">qarz ${100 - p}%</b></small><div class="bar"><i style="width:${p}%"></i></div>`;
-}
-
-async function addBars() {
-  const rows = $("view").querySelectorAll(".row");
-  try {
-    const data = await call("records", { from: "0000" });
-    [null, ...list].forEach((s, i) => {
-      if (!rows[i].isConnected) return;
-      const group = s ? [s] : list;
-      const html = [["сум", "sum", "so'm"], ["доллар", "usd", "$"]].map(([c, key, unit]) => {
-        const paid = data.pay.filter(r => r.currency === c && group.some(x => x.name === r.name)).reduce((a, r) => a + r.sum, 0);
-        return bar(paid, group.reduce((a, x) => a + x[key], 0), unit);
-      }).join("");
-      if (html) rows[i].insertAdjacentHTML("beforeend", `<div class="chart">${html}</div>`);
-    });
-  } catch (e) { console.error(e); }
-}
 
 const options = () => list.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
 
@@ -113,7 +92,6 @@ const views = {
     const total = list.reduce((a, s) => ({ sum: a.sum + s.sum, usd: a.usd + s.usd }), { sum: 0, usd: 0 });
     $("view").innerHTML = balRow("<b>Umumiy qarz</b>", total) + list.map(s => balRow(esc(s.name) + " ›", s, s.id)).join("");
     $("view").querySelectorAll("[data-id]").forEach(row => row.onclick = () => detail(row.dataset.id));
-    addBars();
   },
   add() {
     let reqId = "r" + Date.now() + Math.random();
