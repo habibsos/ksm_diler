@@ -90,7 +90,7 @@ async function run(button, job, done) {
 const views = {
   bal() {
     const total = list.reduce((a, s) => ({ sum: a.sum + s.sum, usd: a.usd + s.usd }), { sum: 0, usd: 0 });
-    $("view").innerHTML = balRow("<b>Umumiy qarz</b>", total) + list.map(s => balRow(esc(s.name) + " ›", s, s.id)).join("");
+    $("view").innerHTML = balRow("<b>UMUMIY QARZ</b>", total) + list.map(s => balRow(esc(s.name) + " ›", s, s.id)).join("");
     $("view").querySelectorAll("[data-id]").forEach(row => row.onclick = () => detail(row.dataset.id));
   },
   add() {
